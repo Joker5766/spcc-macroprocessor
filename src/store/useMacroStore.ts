@@ -75,8 +75,8 @@ export const useMacroStore = create<MacroState>((set, get) => ({
   processCode: async () => {
     set({ isProcessing: true, errors: [], currentStepIndex: -1, isPlaying: false });
     
-    // Yield to the event loop so the UI can update the 'isProcessing' state
-    await new Promise(resolve => setTimeout(resolve, 50));
+    // Artificial delay to simulate processing time
+    await new Promise(resolve => setTimeout(resolve, 1000));
     
     try {
       const data = processMacro(get().sourceCode);
