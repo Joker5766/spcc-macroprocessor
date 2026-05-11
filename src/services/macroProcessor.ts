@@ -46,6 +46,7 @@ function runPass1(sourceLines: string[], response: ProcessResponse): string[] {
   let mdtIndex = 0;
   let mntIndex = 0;
   let currentMacroName = '';
+  let waitingForMacroHeader = false;
   const currentParameters: string[] = [];
 
   for (let i = 0; i < sourceLines.length; i++) {
@@ -62,34 +63,79 @@ function runPass1(sourceLines: string[], response: ProcessResponse): string[] {
       description: 'Reading source line'
     });
 
-    if (/^DEFINE\s+[A-Za-z0-9_]+\s*\(.*\)$/.test(line)) {
+    if (line === 'DEFINE') {
       if (insideMacro) {
-        addError(response, lineNumber, 'NestedMacro', 'Nested macros are not allowed.', 'Remove inner DEFINE block.');
+        addError(
+          response,
+          lineNumber,
+          'NestedMacro',
+          'Nested macros are not allowed.',
+          'Remove inner DEFINE block.'
+        );
         insideMacro = false;
         continue;
       }
+
+      waitingForMacroHeader = true;
+      continue;
+
+    } else if (
+      /^DEFINE\s+[A-Za-z0-9_]+\s*\(.*\)$/.test(line) ||
+      (waitingForMacroHeader && /^[A-Za-z0-9_]+\s*\(.*\)$/.test(line))
+    ) {
+
+      let macroLine = line;
+
+      if (waitingForMacroHeader) {
+        macroLine = `DEFINE ${line}`;
+        waitingForMacroHeader = false;
+      }
+
+      if (insideMacro) {
+        addError(
+          response,
+          lineNumber,
+          'NestedMacro',
+          'Nested macros are not allowed.',
+          'Remove inner DEFINE block.'
+        );
+        insideMacro = false;
+        continue;
+      }
+
       insideMacro = true;
 
-      // Parse DEFINE SUM(A,B)
       const p = /DEFINE\s+([A-Za-z0-9_]+)\s*\((.*)\)/;
-      const m = line.match(p);
+      const m = macroLine.match(p);
+
       if (m) {
         currentMacroName = m[1];
         const paramStr = m[2].trim();
-        currentParameters.length = 0; // clear
+
+        currentParameters.length = 0;
         let ppCount = 0;
 
         if (paramStr.length > 0) {
           const params = paramStr.split(',');
+
           for (const param of params) {
             currentParameters.push(param.trim());
             ppCount++;
           }
         }
 
-        const isDuplicate = response.mnt.some((e) => e.name === currentMacroName);
+        const isDuplicate = response.mnt.some(
+          (e) => e.name === currentMacroName
+        );
+
         if (isDuplicate) {
-          addError(response, lineNumber, 'DuplicateMacro', `Macro '${currentMacroName}' is already defined.`, 'Rename or remove duplicate macro.');
+          addError(
+            response,
+            lineNumber,
+            'DuplicateMacro',
+            `Macro '${currentMacroName}' is already defined.`,
+            'Rename or remove duplicate macro.'
+          );
         } else {
           const mntEntry: MNTEntry = {
             index: mntIndex++,
@@ -99,27 +145,27 @@ function runPass1(sourceLines: string[], response: ProcessResponse): string[] {
             mdtp: mdtIndex,
             kpdtp: 0
           };
+
           response.mnt.push(mntEntry);
+
           response.steps.push({
             lineNumber,
-            lineContent: line,
+            lineContent: macroLine,
             pass: 1,
             action: 'Added to MNT',
             description: `Created MNT entry for ${currentMacroName}`
           });
         }
-      } else {
-        addError(response, lineNumber, 'SyntaxError', 'Invalid DEFINE syntax.', 'Use format: DEFINE NAME(PARAM1, PARAM2)');
-      }
 
-      response.mdt.push({ index: mdtIndex++, definition: line });
-      response.steps.push({
-        lineNumber,
-        lineContent: line,
-        pass: 1,
-        action: 'Added to MDT',
-        description: 'Stored macro definition signature'
-      });
+      } else {
+        addError(
+          response,
+          lineNumber,
+          'SyntaxError',
+          'Invalid DEFINE syntax.',
+          'Use format: DEFINE NAME(PARAM1, PARAM2)'
+        );
+      }
     } else if (line === 'FINISH') {
       if (!insideMacro) {
         addError(response, lineNumber, 'SyntaxError', 'FINISH without DEFINE.', 'Remove FINISH or add a corresponding DEFINE.');
@@ -204,7 +250,7 @@ function runPass2(intermediateCode: string[], response: ProcessResponse): string
         });
 
         // Expand macro
-        let mdtPtr = mntEntry.mdtp + 1; // Skip DEFINE line
+        let mdtPtr = mntEntry.mdtp;
         while (mdtPtr < response.mdt.length) {
           const mdtLine = response.mdt[mdtPtr].definition;
           if (mdtLine === 'FINISH') {
